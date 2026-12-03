@@ -54,7 +54,7 @@ pub fn pattern_evaluate(template: &str, params: &HashMap<String, String>) -> Str
 
 impl RustAppOutput {
     pub async fn finalize(self, dom: &mut Document) -> anyhow::Result<()> {
-        if self.r#type == RustAppType::Worker {
+        if matches!(self.r#type, RustAppType::Worker | RustAppType::SharedWorker) {
             // Skip the script tag and preload links for workers, and remove the link tag only.
             // Workers are initialized and managed by the app itself at runtime.
             if let Some(id) = self.id {
