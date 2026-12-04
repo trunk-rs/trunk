@@ -8,7 +8,7 @@ use crate::{
     config::rt::RtcBuild,
     pipelines::node_packages::{integrity::Integrity, node_package_client::NodePackageClient},
 };
-use anyhow::Context;
+use anyhow::{Context, bail};
 use async_compression::tokio::bufread::GzipDecoder;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use std::{io, path::Path, sync::Arc};
@@ -19,6 +19,7 @@ pub type NodePackageHandles = FuturesUnordered<JoinHandle<anyhow::Result<()>>>;
 pub fn spawn_node_packages(cfg: Arc<RtcBuild>) -> NodePackageHandles {
     tracing::info!("node packages {:?}", cfg.node_packages);
     let working_directory = cfg.working_directory.clone();
+    let offline = cfg.offline;
 
     let futures: FuturesUnordered<_> = cfg
         .node_packages
@@ -57,6 +58,12 @@ pub fn spawn_node_packages(cfg: Arc<RtcBuild>) -> NodePackageHandles {
                         target_path.display()
                     );
                     return Ok(());
+                }
+
+                if offline {
+                    bail!(
+                        "couldn't find Node package {package_information}, unable to download in offline mode"
+                    );
                 }
 
                 tracing::info!("download node package {package_information}");
