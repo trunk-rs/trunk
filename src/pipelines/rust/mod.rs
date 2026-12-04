@@ -908,7 +908,7 @@ impl RustApp {
                     .await??
                 };
 
-                Some(format!("{hash:x}"))
+                Some(format!("{hash:016x}"))
             }
         })
     }
