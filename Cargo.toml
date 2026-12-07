@@ -66,13 +66,13 @@ serde_yaml = { package = "yaml_serde", version = "0.10" }
 sha1 = "0.11"
 sha2 = "0.11"
 strum = { version = "0.28", features = ["derive"] }
-swc_common = { version = "26", features = ["sourcemap"] }
-swc_ecma_ast = "29"
-swc_ecma_codegen = "32"
-swc_ecma_minifier = "63"
-swc_ecma_parser = "46"
-swc_ecma_transforms_base = "50"
-swc_ecma_visit = "29"
+swc_common = { version = "27", features = ["sourcemap"] }
+swc_ecma_ast = "30"
+swc_ecma_codegen = "33"
+swc_ecma_minifier = "64"
+swc_ecma_parser = "47"
+swc_ecma_transforms_base = "51"
+swc_ecma_visit = "30"
 tar = "0.4"
 thiserror = "2"
 time = { version = "0.3", features = ["serde-well-known"] }
