@@ -154,8 +154,7 @@ impl RustApp {
         let manifest_href = attrs
             .get(ATTR_HREF)
             .map(|attr| {
-                let mut path = PathBuf::new();
-                path.extend(attr.split('/'));
+                let mut path = PathBuf::from(attr.as_ref());
                 if !path.is_absolute() {
                     path = html_dir.join(path);
                 }
@@ -1197,5 +1196,31 @@ mod non_unicode_environment_test {
             )])
         };
         assert_ne!(digest(0xfe), digest(0xff));
+    }
+}
+
+#[cfg(test)]
+mod manifest_href_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn absolute_href_is_not_joined_onto_html_dir() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        std::fs::create_dir_all(project.path().join("src"))?;
+        std::fs::write(
+            project.path().join("Cargo.toml"),
+            "[package]\nname = \"absolute-href-app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )?;
+        std::fs::write(project.path().join("src/main.rs"), "fn main() {}\n")?;
+        let html = tempfile::tempdir()?;
+        let cfg = Arc::new(RtcBuild::new_test(html.path()).await?);
+        let mut attrs = Attrs::new();
+        let manifest = project.path().join("Cargo.toml");
+        attrs.insert(ATTR_HREF.into(), manifest.display().to_string().into());
+
+        let app = RustApp::new(cfg, Arc::new(html.path().to_path_buf()), None, attrs, 0).await?;
+
+        assert_eq!(app.manifest.package.name.as_str(), "absolute-href-app");
+        Ok(())
     }
 }
