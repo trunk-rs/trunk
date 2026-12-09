@@ -502,8 +502,7 @@ impl RustApp {
                 .into_std_path_buf()
                 .canonicalize()
         {
-            let target_dir_recursive = target_dir.join("**");
-            let _ = chan.try_send(vec![target_dir, target_dir_recursive]);
+            let _ = chan.try_send(vec![target_dir]);
         }
 
         // Now propagate any errors which came from the cargo build.

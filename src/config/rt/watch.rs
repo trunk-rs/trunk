@@ -11,11 +11,20 @@ use std::{
     time::Duration,
 };
 
+fn escape_literal(path: &str) -> String {
+    let escaped = globset::escape(path);
+    if cfg!(unix) {
+        escaped.replace('\\', "\\\\")
+    } else {
+        escaped
+    }
+}
+
 fn escape_path(path: &Path) -> anyhow::Result<String> {
     let Some(path) = path.to_str() else {
         return Err(anyhow!("could not convert {:?} to str", path));
     };
-    Ok(globset::escape(path))
+    Ok(escape_literal(path))
 }
 
 /// Tracks the patterns added to a `globset::GlobSet`
@@ -71,11 +80,18 @@ impl GlobMatcher {
     }
 
     pub fn add_path_glob(&mut self, base: &Path, pattern: &str) -> anyhow::Result<()> {
-        let path = Path::new(&escape_path(base)?).join(pattern);
-        let Some(glob) = path.to_str() else {
-            return Err(anyhow!("could not convert {:?} to str", path));
+        let Some(base_str) = base.to_str() else {
+            return Err(anyhow!("could not convert {:?} to str", base));
         };
-        self.add(Glob::new(glob)?)?;
+        let joined = base.join(pattern);
+        let Some(joined) = joined.to_str() else {
+            return Err(anyhow!("could not convert {:?} to str", joined));
+        };
+        let glob = match joined.strip_prefix(base_str) {
+            Some(rest) => format!("{}{}", escape_literal(base_str), rest),
+            None => joined.to_string(),
+        };
+        self.add(Glob::new(&glob)?)?;
         Ok(())
     }
 
@@ -262,6 +278,37 @@ mod tests {
         assert!(watch.ignored_paths.is_match(root.join("src/a.tmp")));
         assert!(watch.ignored_paths.is_match(root.join("cache")));
         assert!(!watch.ignored_paths.is_match(root.join("src/a.rs")));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn backslash_in_project_path_is_literal() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let watch = watch_for(&tmp.path().join("my\\app"), &["cache/**"])?;
+        let dist = &watch.build.final_dist;
+        assert!(watch.ignored_paths.is_match(dist.join("index.html")));
+        assert!(
+            !watch
+                .ignored_paths
+                .is_match(tmp.path().join("myapp/dist/index.html"))
+        );
+        let root = tmp.path().join("my\\app").canonicalize()?;
+        assert!(watch.ignored_paths.is_match(root.join("cache/a/b")));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verbatim_prefix_keeps_dot_normalisation() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let watch = watch_for(&tmp.path().join("app"), &[".\\cache\\**"])?;
+        let root = tmp.path().join("app").canonicalize()?;
+        assert!(
+            watch
+                .ignored_paths
+                .is_match(root.join("cache").join("a.txt"))
+        );
         Ok(())
     }
 }

@@ -317,6 +317,10 @@ impl WatchSystem {
     fn update_ignore_list(&mut self, arg_path: PathBuf) {
         if let Err(err) = self.ignored_paths.add_path(&arg_path) {
             tracing::warn!("could not ignore {arg_path:?}: {err:?}");
+            return;
+        }
+        if let Err(err) = self.ignored_paths.add_path_glob(&arg_path, "**") {
+            tracing::warn!("could not ignore contents of {arg_path:?}: {err:?}");
         }
     }
 }
@@ -435,6 +439,7 @@ mod tests {
         system.update_ignore_list(brace.clone());
 
         assert!(system.ignored_paths.is_match(&target));
+        assert!(system.ignored_paths.is_match(target.join("debug/app.wasm")));
         assert!(system.ignored_paths.is_match(&brace));
         assert!(
             !system
