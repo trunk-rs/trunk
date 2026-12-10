@@ -4,7 +4,7 @@ This is a port of the [wasm_threads `simple.rs` example](https://github.com/chem
 
 It should also work similarly with `wasm-bindgen-rayon` and other packages that use SharedArrayBuffer.
 
-An explanation of this approach is described [here](https://rustwasm.github.io/wasm-bindgen/examples/raytrace.html).
+An explanation of this approach is described [here](https://wasm-bindgen.github.io/wasm-bindgen/examples/raytrace.html).
 
 ## Limitations
 
@@ -19,7 +19,7 @@ It also requires nightly Rust, because [the standard library needs to be rebuilt
 
 Some libraries may not work correctly in this way, as they were written assuming the historical single-threaded wasm32 runtimes. wgpu` has the `fragile-send-sync-non-atomic-wasm` flag which, if set, will not work with this. For example, `egui` currently sets this flag, although it can be removed with a manual, not well tested [patch](https://github.com/9SMTM6/egui/commit/11b00084e34c8b0ff40bac82274291dff64c26db).
 
-Additional restrictions are listed [here](https://rustwasm.github.io/wasm-bindgen/examples/raytrace.html#caveats) (some of which may be solved or worked around in libraries). Limitations specific to `wasm_thread' are explained in the source code comments.
+Additional restrictions are listed [here](https://wasm-bindgen.github.io/wasm-bindgen/examples/raytrace.html#caveats) (some of which may be solved or worked around in libraries). Limitations specific to `wasm_thread' are explained in the source code comments.
 
 ## Advantages
 
