@@ -34,6 +34,7 @@ use cargo_metadata::{Artifact, TargetKind};
 use seahash::SeaHasher;
 use std::{
     collections::HashSet,
+    env::var_os,
     fs::File,
     hash::{Hash, Hasher},
     io::{BufReader, BufWriter, Write, copy},
@@ -486,9 +487,7 @@ impl RustApp {
             }
         }
 
-        let cargo = std::env::var_os("CARGO")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| "cargo".into());
+        let cargo = var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let build_res = common::run_command("cargo", &cargo, &args, &self.cfg.working_directory)
             .await
             .context("error during cargo build execution");
