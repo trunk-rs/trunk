@@ -4,7 +4,28 @@ use crate::config::{
 };
 use anyhow::anyhow;
 use globset::Glob;
-use std::{ops::Deref, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    ops::Deref,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+fn escape_literal(path: &str) -> String {
+    let escaped = globset::escape(path);
+    if cfg!(unix) {
+        escaped.replace('\\', "\\\\")
+    } else {
+        escaped
+    }
+}
+
+fn escape_path(path: &Path) -> anyhow::Result<String> {
+    let Some(path) = path.to_str() else {
+        return Err(anyhow!("could not convert {:?} to str", path));
+    };
+    Ok(escape_literal(path))
+}
 
 /// Tracks the patterns added to a `globset::GlobSet`
 /// so the matcher can be updated.
@@ -49,6 +70,28 @@ impl GlobMatcher {
 
         self.patterns.push(pattern);
         self.matcher = matcher;
+        Ok(())
+    }
+
+    pub fn add_path(&mut self, path: &Path) -> anyhow::Result<()> {
+        let glob = Glob::new(&escape_path(path)?)?;
+        self.add(glob)?;
+        Ok(())
+    }
+
+    pub fn add_path_glob(&mut self, base: &Path, pattern: &str) -> anyhow::Result<()> {
+        let Some(base_str) = base.to_str() else {
+            return Err(anyhow!("could not convert {:?} to str", base));
+        };
+        let joined = base.join(pattern);
+        let Some(joined) = joined.to_str() else {
+            return Err(anyhow!("could not convert {:?} to str", joined));
+        };
+        let glob = match joined.strip_prefix(base_str) {
+            Some(rest) => format!("{}{}", escape_literal(base_str), rest),
+            None => joined.to_string(),
+        };
+        self.add(Glob::new(&glob)?)?;
         Ok(())
     }
 
@@ -136,32 +179,15 @@ impl RtcWatch {
         let mut ignored_paths = GlobMatcher::new();
 
         // Ensure the final dist dir is always ignored.
-        let Some(final_dist) = build.final_dist.to_str() else {
-            return Err(anyhow!("could not convert final distribution path to glob"));
-        };
-        let final_dist = Glob::new(final_dist).map_err(|err| anyhow!(err))?;
-        ignored_paths.add(final_dist).map_err(|err| anyhow!(err))?;
-
-        let final_dist_recursive = build.final_dist.join("**");
-        let Some(final_dist_recursive) = final_dist_recursive.to_str() else {
-            return Err(anyhow!("could not convert final distribution path to glob"));
-        };
-        let final_dist_recursive = Glob::new(final_dist_recursive).map_err(|err| anyhow!(err))?;
-        ignored_paths
-            .add(final_dist_recursive)
-            .map_err(|err| anyhow!(err))?;
+        ignored_paths.add_path(&build.final_dist)?;
+        ignored_paths.add_path_glob(&build.final_dist, "**")?;
 
         let working_dir = build
             .working_directory
             .canonicalize()
             .map_err(|_| anyhow!("error taking the canonical path to the working directory"))?;
         for path in ignore {
-            let path = working_dir.join(path);
-            let Some(glob) = path.to_str() else {
-                return Err(anyhow!("could not convert {:?} to str", path));
-            };
-            let glob = Glob::new(glob).map_err(|err| anyhow!(err))?;
-            ignored_paths.add(glob).map_err(|err| anyhow!(err))?;
+            ignored_paths.add_path_glob(&working_dir, &path)?;
         }
 
         Ok(Self {
@@ -181,5 +207,108 @@ impl RtcBuilder for RtcWatch {
 
     async fn build(configuration: Configuration, options: Self::Options) -> anyhow::Result<Self> {
         Self::new(configuration, options)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::rt::CoreOptions;
+
+    fn watch_for(dir: &Path, ignore: &[&str]) -> anyhow::Result<RtcWatch> {
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(dir.join("index.html"), "<html></html>")?;
+        let mut config = Configuration::default();
+        config.watch.ignore = ignore.iter().map(|ignore| ignore.to_string()).collect();
+        RtcWatch::new(
+            config,
+            WatchOptions {
+                build: BuildOptions {
+                    core: CoreOptions {
+                        working_directory: dir.to_path_buf(),
+                    },
+                    inject_autoloader: false,
+                },
+                poll: None,
+                enable_cooldown: false,
+                clear_screen: false,
+                no_error_reporting: false,
+            },
+        )
+    }
+
+    #[test]
+    fn dist_is_ignored_when_project_path_has_brackets() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let watch = watch_for(&tmp.path().join("my[app]"), &[])?;
+        let dist = &watch.build.final_dist;
+        assert!(watch.ignored_paths.is_match(dist));
+        assert!(watch.ignored_paths.is_match(dist.join("index.html")));
+        assert!(watch.ignored_paths.is_match(dist.join("nested/app.wasm")));
+        Ok(())
+    }
+
+    #[test]
+    fn bracket_path_does_not_ignore_lookalike_directories() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let watch = watch_for(&tmp.path().join("my[app]"), &[])?;
+        let lookalike = tmp.path().join("myp/dist/index.html");
+        assert!(!watch.ignored_paths.is_match(lookalike));
+        Ok(())
+    }
+
+    #[test]
+    fn project_path_with_unclosed_brace_is_accepted() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let watch = watch_for(&tmp.path().join("my{app"), &[])?;
+        assert!(
+            watch
+                .ignored_paths
+                .is_match(watch.build.final_dist.join("index.html"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ignore_patterns_stay_globs_under_special_project_path() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("my[app]");
+        let watch = watch_for(&dir, &["src/*.tmp", "cache"])?;
+        let root = dir.canonicalize()?;
+        assert!(watch.ignored_paths.is_match(root.join("src/a.tmp")));
+        assert!(watch.ignored_paths.is_match(root.join("cache")));
+        assert!(!watch.ignored_paths.is_match(root.join("src/a.rs")));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn backslash_in_project_path_is_literal() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let watch = watch_for(&tmp.path().join("my\\app"), &["cache/**"])?;
+        let dist = &watch.build.final_dist;
+        assert!(watch.ignored_paths.is_match(dist.join("index.html")));
+        assert!(
+            !watch
+                .ignored_paths
+                .is_match(tmp.path().join("myapp/dist/index.html"))
+        );
+        let root = tmp.path().join("my\\app").canonicalize()?;
+        assert!(watch.ignored_paths.is_match(root.join("cache/a/b")));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verbatim_prefix_keeps_dot_normalisation() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let watch = watch_for(&tmp.path().join("app"), &[".\\cache\\**"])?;
+        let root = tmp.path().join("app").canonicalize()?;
+        assert!(
+            watch
+                .ignored_paths
+                .is_match(root.join("cache").join("a.txt"))
+        );
+        Ok(())
     }
 }
