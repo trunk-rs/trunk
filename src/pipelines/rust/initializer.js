@@ -30,7 +30,11 @@ async function __trunkInitializer(init, source, sourceSize, initializer, initWit
             function push() {
               reader.read().then(({done, value}) => {
                 if (done) {
-                  onProgress?.({current: total, total});
+                  // With compression, `current` counts decompressed bytes and is not comparable to `total`.
+                  // Without it, a stream which ended early must not be reported as complete.
+                  if (compressAlgorithm || current >= total) {
+                    onProgress?.({current: total, total});
+                  }
                   controller.close();
                   return;
                 }
@@ -39,7 +43,7 @@ async function __trunkInitializer(init, source, sourceSize, initializer, initWit
                 onProgress?.({current, total});
                 controller.enqueue(value);
                 push();
-              });
+              }, (error) => controller.error(error));
             }
 
             push();
