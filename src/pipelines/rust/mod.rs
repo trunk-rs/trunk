@@ -486,7 +486,10 @@ impl RustApp {
             }
         }
 
-        let build_res = common::run_command("cargo", "cargo", &args, &self.cfg.working_directory)
+        let cargo = std::env::var_os("CARGO")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "cargo".into());
+        let build_res = common::run_command("cargo", &cargo, &args, &self.cfg.working_directory)
             .await
             .context("error during cargo build execution");
 
@@ -512,7 +515,7 @@ impl RustApp {
         // Perform a final cargo invocation on success to get artifact names.
         tracing::debug!("fetching cargo artifacts");
         args.push("--message-format=json");
-        let artifacts_out = Command::new("cargo")
+        let artifacts_out = Command::new(cargo)
             .current_dir(&self.cfg.core.working_directory)
             .args(args.as_slice())
             .stdout(Stdio::piped())
