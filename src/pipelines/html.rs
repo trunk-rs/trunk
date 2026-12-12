@@ -261,8 +261,20 @@ impl HtmlPipeline {
 
         // Inject the WebSocket autoloader.
         if self.cfg.inject_autoloader {
+            // Without a `<body>`, fall back to `<html>`: the browser puts the script into the
+            // body it creates.
+            let target = if target_html.len("body")? > 0 {
+                "body"
+            } else if target_html.len("html")? > 0 {
+                "html"
+            } else {
+                tracing::warn!(
+                    "document has neither a <body> nor an <html> element, the autoreload script was not injected"
+                );
+                return Ok(());
+            };
             target_html.append_html(
-                "body",
+                target,
                 &format!(
                     "<script{}>{}</script>",
                     nonce_attr(&self.cfg.create_nonce),
@@ -275,5 +287,41 @@ impl HtmlPipeline {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    async fn finalize(html: &str) -> String {
+        let tmpdir = tempfile::tempdir().expect("must create temp directory");
+        let cfg = RtcBuild::new_test(tmpdir.path())
+            .await
+            .expect("must create build config");
+        fs::write(&cfg.target, html)
+            .await
+            .expect("must write target HTML");
+        let pipeline = HtmlPipeline::new(Arc::new(cfg), None, None).expect("must create pipeline");
+
+        let mut doc = Document::new(html, Default::default()).expect("must parse HTML");
+        pipeline
+            .finalize_html(&mut doc)
+            .expect("must finalize HTML");
+        String::from_utf8(doc.into_inner()).expect("must be UTF-8")
+    }
+
+    #[tokio::test]
+    async fn autoreload_goes_into_body() {
+        let html = finalize("<html><head></head><body></body></html>").await;
+        assert!(html.contains("new WebSocket"));
+        assert!(html.ends_with("</script></body></html>"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn autoreload_without_body_goes_into_html() {
+        let html = finalize("<html><head></head></html>").await;
+        assert!(html.contains("new WebSocket"));
+        assert!(html.ends_with("</script></html>"), "{html}");
     }
 }
