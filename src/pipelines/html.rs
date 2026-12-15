@@ -263,9 +263,9 @@ impl HtmlPipeline {
         if self.cfg.inject_autoloader {
             // Without a `<body>`, fall back to `<html>`: the browser puts the script into the
             // body it creates.
-            let target = if target_html.len("body")? > 0 {
+            let target = if target_html.has_element("body")? {
                 "body"
-            } else if target_html.len("html")? > 0 {
+            } else if target_html.has_element("html")? {
                 "html"
             } else {
                 tracing::warn!(
