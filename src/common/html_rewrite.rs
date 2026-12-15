@@ -136,6 +136,17 @@ In case this is a false positive, the "--allow-self-closing-script" flag can be 
 
         Ok(len)
     }
+
+    /// Check if at least one element matches the provided selector
+    pub fn has_element(&self, selector: &str) -> Result<bool> {
+        let mut found = false;
+        self.select(selector, |_| {
+            found = true;
+            Ok(())
+        })?;
+
+        Ok(found)
+    }
 }
 
 #[cfg(test)]
@@ -196,5 +207,19 @@ mod test {
     fn test_self_closing_trunk_script_tag() {
         let doc = Document::new("<script data-trunk/>", Default::default());
         assert!(doc.is_err());
+    }
+
+    #[test]
+    fn test_has_element() {
+        let doc = Document::new(
+            "<html><body><p></p><p></p></body></html>",
+            Default::default(),
+        )
+        .expect("this is valid HTML");
+
+        assert!(doc.has_element("body").expect("valid selector"));
+        assert!(doc.has_element("p").expect("valid selector"));
+        assert!(!doc.has_element("head > link").expect("valid selector"));
+        assert!(doc.has_element("[").is_err());
     }
 }
