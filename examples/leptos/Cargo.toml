@@ -4,4 +4,4 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-leptos = { version = "0.6.11", features = ["csr"] }
+leptos = { version = "0.8", features = ["csr"] }
