@@ -1,4 +1,4 @@
-use leptos::*;
+use leptos::prelude::*;
 
 #[component]
 pub fn App() -> impl IntoView {
@@ -9,7 +9,9 @@ pub fn App() -> impl IntoView {
             </head>
             <body>
                 <p>"Hello, world!"</p>
-                <script type="module" src="script.mjs"></script>
+                // The braces are required: Leptos inserts fully static markup using `innerHTML`, and
+                // browsers don't execute scripts inserted that way.
+                <script type="module" src={"script.mjs"}></script>
             </body>
         </html>
     }
