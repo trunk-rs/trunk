@@ -241,9 +241,11 @@ jobs:
             ~/.cache/trunk
             ~/Library/Caches/dev.trunkrs.trunk
             ~/AppData/Local/trunkrs/trunk/cache
-          key: browser-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/scripts/example-tests/package-lock.json', 'examples/**/Trunk.*', 'src/tools.rs') }}
+          key: browser-shell-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/scripts/example-tests/package-lock.json', 'examples/**/Trunk.*', 'src/tools.rs') }}
 
-      - run: npx playwright install --with-deps chromium
+      # Don't use `--with-deps`: on Windows, it installs the Media Foundation feature, taking about three minutes for each
+      # job. The runner images already contain what the headless shell needs.
+      - run: npx playwright install --only-shell chromium
         working-directory: .github/scripts/example-tests
 
       - name: Build release example
