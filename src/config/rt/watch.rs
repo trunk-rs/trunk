@@ -83,6 +83,10 @@ impl GlobMatcher {
         let Some(base_str) = base.to_str() else {
             return Err(anyhow!("could not convert {:?} to str", base));
         };
+        if Path::new(pattern).is_absolute() {
+            self.add(Glob::new(pattern)?)?;
+            return Ok(());
+        }
         let joined = base.join(pattern);
         let Some(joined) = joined.to_str() else {
             return Err(anyhow!("could not convert {:?} to str", joined));
@@ -295,6 +299,22 @@ mod tests {
         );
         let root = tmp.path().join("my\\app").canonicalize()?;
         assert!(watch.ignored_paths.is_match(root.join("cache/a/b")));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn absolute_ignore_glob_keeps_pattern_syntax() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("app[12]");
+        let root = {
+            std::fs::create_dir_all(&dir)?;
+            dir.canonicalize()?
+        };
+        let pattern = format!("{}/cache/**", root.display());
+        let watch = watch_for(&dir, &[pattern.as_str()])?;
+        let sibling = tmp.path().join("app1/cache/generated.js");
+        assert!(watch.ignored_paths.is_match(sibling));
         Ok(())
     }
 
