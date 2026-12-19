@@ -446,16 +446,23 @@ async fn download(
         .await
         .context("failed getting the cache directory")?;
     let temp_out = cache_dir.join(format!("{}-{}.tmp", app.name(), version));
-    let mut file = File::create(&temp_out)
-        .await
-        .context("failed creating temporary output file")?;
 
     let client: retry::RetryingClient = get_http_client(client_options).await?.into();
 
-    let resp = client
-        .get(app.url(version)?)
+    let url = app.url(version)?;
+    let resp = match client.get(&url).await {
+        Ok(resp) => resp,
+        Err(retry::Error::Client(http::StatusCode::NOT_FOUND)) => bail!(
+            "no {} release found for version {version} at {url}, it may not be published yet. \
+            You can pin another version in the [tools] section of Trunk.toml",
+            app.name()
+        ),
+        Err(err) => return Err(err).context("error sending HTTP request"),
+    };
+
+    let mut file = File::create(&temp_out)
         .await
-        .context("error sending HTTP request")?;
+        .context("failed creating temporary output file")?;
 
     let mut res_bytes = resp.bytes_stream();
     while let Some(chunk_res) = res_bytes.next().await {
@@ -897,6 +904,25 @@ mod tests {
                 .with_context(|| format!("error installing app: {app}"))?;
             std::fs::remove_file(path).with_context(|| format!("error during cleanup: {app}"))?;
         }
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[tokio::test]
+    async fn download_missing_version() -> Result<()> {
+        let app = Application::WasmBindgen;
+        let version = "0.2.999";
+        let err = download(app, version, &HttpClientOptions::default())
+            .await
+            .expect_err("version should not exist");
+        ensure!(
+            err.to_string().contains(version),
+            "error should name the version: {err}"
+        );
+        let temp_out = cache_dir()
+            .await?
+            .join(format!("{}-{version}.tmp", app.name()));
+        ensure!(!temp_out.exists(), "temporary file was left behind");
         Ok(())
     }
 

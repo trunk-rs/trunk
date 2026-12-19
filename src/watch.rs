@@ -13,7 +13,7 @@ use notify::{
     event::{MetadataKind, ModifyKind},
 };
 use notify_debouncer_full::{
-    DebounceEventResult, DebouncedEvent, Debouncer, FileIdMap, new_debouncer_opt,
+    Config, DebounceEventResult, DebouncedEvent, Debouncer, FileIdMap, new_debouncer_opt,
 };
 use std::path::Path;
 use std::{fmt::Write, path::PathBuf, sync::Arc, time::Duration};
@@ -341,8 +341,9 @@ fn new_debouncer<T: Watcher>(
     config: Option<notify::Config>,
 ) -> Result<Debouncer<T, FileIdMap>> {
     new_debouncer_opt::<_, T, FileIdMap>(
-        DEBOUNCE_DURATION,
-        None,
+        Config::default()
+            .with_timeout(DEBOUNCE_DURATION)
+            .with_notify_config(config.unwrap_or_default()),
         move |result: DebounceEventResult| match result {
             Ok(events) => events.into_iter().for_each(|event| {
                 let _ = watch_tx.blocking_send(event);
@@ -352,7 +353,6 @@ fn new_debouncer<T: Watcher>(
                 .for_each(|err| tracing::warn!(error=?err, "error from filesystem watcher")),
         },
         FileIdMap::new(),
-        config.unwrap_or_default(),
     )
     .context("failed to build file system watcher")
 }

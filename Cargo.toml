@@ -22,7 +22,7 @@ panic = "abort"
 [dependencies]
 anyhow = "1"
 async-compression = { version = "0.4.41", features = ["gzip", "tokio"] }
-async-tar = { version = "0.6", default-features = false, features = ["runtime-tokio"] }
+async-tar = { version = "0.7", default-features = false, features = ["runtime-tokio"] }
 axum = { version = "0.8", features = ["ws"] }
 axum-server = "0.9"
 backon = "1"
@@ -47,8 +47,8 @@ local-ip-address = "0.6"
 lol_html = "3"
 mime_guess = "2"
 minify-html = "0.18"
-notify = "8"
-notify-debouncer-full = "0.7"
+notify = "9"
+notify-debouncer-full = "0.8"
 open = "5"
 oxipng = "10"
 pkcs8 = { version = "0.11", features = ["pem", "std"], optional = true }
@@ -66,13 +66,13 @@ serde_yaml = { package = "yaml_serde", version = "0.10" }
 sha1 = "0.11"
 sha2 = "0.11"
 strum = { version = "0.28", features = ["derive"] }
-swc_common = { version = "26", features = ["sourcemap"] }
-swc_ecma_ast = "29"
-swc_ecma_codegen = "32"
-swc_ecma_minifier = "63"
-swc_ecma_parser = "46"
-swc_ecma_transforms_base = "50"
-swc_ecma_visit = "29"
+swc_common = { version = "28", features = ["sourcemap"] }
+swc_ecma_ast = "31"
+swc_ecma_codegen = "34"
+swc_ecma_minifier = "65"
+swc_ecma_parser = "48"
+swc_ecma_transforms_base = "52"
+swc_ecma_visit = "31"
 tar = "0.4"
 thiserror = "2"
 time = { version = "0.3", features = ["serde-well-known"] }
@@ -96,7 +96,7 @@ nu-ansi-term = "0.50"
 
 [dev-dependencies]
 tempfile = "3"
-rstest = "0.28.0"
+rstest = "0.29.0"
 
 [features]
 default = ["update_check", "rustls"]

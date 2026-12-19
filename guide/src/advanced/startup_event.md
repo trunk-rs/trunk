@@ -34,3 +34,17 @@ The following snippet can be used to run code after the initialization of the We
 ```
 
 Also see the vanilla example: <https://github.com/trunk-rs/trunk/tree/main/examples/vanilla>.
+
+## Startup failure
+
+If loading or initializing the WebAssembly application throws an error, the event `TrunkApplicationStartupFailed` is
+emitted instead, and the error is re-thrown. The bindings are already assigned to the global variable at this point.
+When an [initializer](initializer.md) is used, its `onFailure` callback receives the error instead.
+
+The event will have custom details:
+
+```javascript
+{
+  error // The error thrown during startup
+}
+```

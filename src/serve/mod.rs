@@ -26,7 +26,7 @@ use http::{HeaderMap, header::CONTENT_SECURITY_POLICY};
 use proxy::{ProxyBuilder, ProxyClientOptions};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener},
     path::PathBuf,
     sync::Arc,
     time::Duration,
@@ -71,7 +71,7 @@ impl ServeSystem {
         let prefix = if cfg.tls.is_some() { "https" } else { "http" };
         let address = cfg.addresses.first().map_or_else(
             || SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), cfg.port),
-            |ipaddr| SocketAddr::new(*ipaddr, cfg.port),
+            |ipaddr| SocketAddr::new(address_for_open(*ipaddr), cfg.port),
         );
         let base = cfg.serve_base()?;
         let open_http_addr = format!("{prefix}://{address}{base}");
@@ -610,5 +610,68 @@ impl IntoResponse for ServerError {
         let mut res = Response::new(Body::empty());
         *res.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
         res
+    }
+}
+
+/// Map a bind address to the address used in the `--open` URL.
+///
+/// Binding to an unspecified address (`0.0.0.0` or `::`) is valid, but opening
+/// that address in a browser fails on some platforms. Use the loopback address
+/// of the same family instead. The bind address itself is unchanged.
+fn address_for_open(addr: IpAddr) -> IpAddr {
+    if addr.is_unspecified() {
+        if addr.is_ipv4() {
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        } else {
+            IpAddr::V6(Ipv6Addr::LOCALHOST)
+        }
+    } else {
+        addr
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv6Addr;
+
+    #[test]
+    fn open_maps_unspecified_ipv4_to_loopback() {
+        assert_eq!(
+            address_for_open(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        );
+    }
+
+    #[test]
+    fn open_maps_unspecified_ipv6_to_loopback() {
+        assert_eq!(
+            address_for_open(IpAddr::V6(Ipv6Addr::UNSPECIFIED)),
+            IpAddr::V6(Ipv6Addr::LOCALHOST)
+        );
+    }
+
+    #[test]
+    fn open_leaves_specific_addresses_unchanged() {
+        let v4 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10));
+        assert_eq!(address_for_open(v4), v4);
+        let v6 = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1));
+        assert_eq!(address_for_open(v6), v6);
+        assert_eq!(
+            address_for_open(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        );
+        assert_eq!(
+            address_for_open(IpAddr::V6(Ipv6Addr::LOCALHOST)),
+            IpAddr::V6(Ipv6Addr::LOCALHOST)
+        );
+    }
+
+    #[test]
+    fn open_url_uses_loopback_when_bound_to_unspecified() {
+        let v4 = SocketAddr::new(address_for_open(Ipv4Addr::UNSPECIFIED.into()), 4200);
+        assert_eq!(format!("http://{v4}/"), "http://127.0.0.1:4200/");
+        let v6 = SocketAddr::new(address_for_open(Ipv6Addr::UNSPECIFIED.into()), 4200);
+        assert_eq!(format!("http://{v6}/"), "http://[::1]:4200/");
     }
 }

@@ -103,7 +103,7 @@ impl RustAppOutput {
         match self.id {
             Some(id) => dom.replace_with_html(&trunk_id_selector(id), &script)?,
             None => {
-                if dom.len(body)? == 0 {
+                if !dom.has_element(body)? {
                     bail!(
                         r#"Document has neither a <link data-trunk rel="rust"/> nor a <body>. Either one must be present."#
                     );
@@ -140,6 +140,8 @@ window.{bindings} = bindings;
 dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 "#;
 
+        let fail = r#"dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));"#;
+
         let compression = if let Some(algorithm) = &self.compression_algorithm {
             format!(
                 r#"
@@ -164,10 +166,16 @@ const wasmBytes = await new Response(decompressStream).arrayBuffer();
                     r#"
 <script type="module"{nonce}>
 import init{import} from '{base}{js}';
-{compression}
-const wasm = await init({init_arg});
-
 {bind}
+let wasm;
+try {{
+{compression}
+    wasm = await init({init_arg});
+}} catch (error) {{
+    {fail}
+    throw error;
+}}
+
 {fire}
 </script>"#,
                     init_arg = {
@@ -192,10 +200,15 @@ const wasm = await init({init_arg});
 
 import init{import} from '{base}{js}';
 import initializer from '{base}{initializer}';
-
-const wasm = await __trunkInitializer(init, '{base}{wasm}', {size}, initializer(), {init_with_object}{algorithm});
-
 {bind}
+let wasm;
+try {{
+    wasm = await __trunkInitializer(init, '{base}{wasm}', {size}, initializer(), {init_with_object}{algorithm});
+}} catch (error) {{
+    {fail}
+    throw error;
+}}
+
 {fire}
 </script>"#,
                 init = include_str!("initializer.js"),

@@ -30,10 +30,10 @@ This will typically look like: `<link data-trunk rel="{type}" href="{path}" ..ot
 - `data-wasm-opt-params`: (optional) run wasm-opt with the additional params. Only used in `--release` mode.
 - `data-keep-debug`: (optional) instruct `wasm-bindgen` to preserve debug info in the final WASM output, even for `--release` mode. This may conflict with the use of wasm-opt, so to be sure, it is recommended to set `data-wasm-opt="0"` when using this option.
 - `data-no-demangle`: (optional) instruct `wasm-bindgen` to not demangle Rust symbol names.
-- `data-reference-types`: (optional) instruct `wasm-bindgen` to enable [reference types](https://rustwasm.github.io/docs/wasm-bindgen/reference/reference-types.html).
-- `data-weak-refs`: (optional) instruct `wasm-bindgen` to enable [weak references](https://rustwasm.github.io/docs/wasm-bindgen/reference/weak-references.html).
+- `data-reference-types`: (optional) instruct `wasm-bindgen` to enable [reference types](https://wasm-bindgen.github.io/wasm-bindgen/reference/reference-types.html).
+- `data-weak-refs`: (optional) instruct `wasm-bindgen` to enable [weak references](https://wasm-bindgen.github.io/wasm-bindgen/reference/weak-references.html).
 - `data-typescript`: (optional) instruct `wasm-bindgen` to output Typescript bindings. Defaults to false.
-- `data-bindgen-target`: (optional) specifies the value of the `wasm-bindgen` [flag `--target`](https://rustwasm.github.io/wasm-bindgen/reference/deployment.html) (see link for possible values). Defaults to `no-modules`. The main use-case is to switch to `web` with `data-type="worker"` which reduces backwards [compatibility](https://caniuse.com/mdn-api_worker_worker_ecmascript_modules) but with some [advantages](https://rustwasm.github.io/wasm-bindgen/examples/without-a-bundler.html?highlight=no-modules#using-the-older---target-no-modules).
+- `data-bindgen-target`: (optional) specifies the value of the `wasm-bindgen` [flag `--target`](https://wasm-bindgen.github.io/wasm-bindgen/reference/deployment.html) (see link for possible values). Defaults to `no-modules`. The main use-case is to switch to `web` with `data-type="worker"` which reduces backwards [compatibility](https://caniuse.com/mdn-api_worker_worker_ecmascript_modules) but with some [advantages](https://wasm-bindgen.github.io/wasm-bindgen/examples/without-a-bundler.html#using-the-older---target-no-modules).
 - `data-loader-shim`: (optional) instruct `trunk` to create a loader shim for web workers. Defaults to false.
 - `data-cross-origin`: (optional) the `crossorigin` setting when loading the code & script resources. Defaults to plain `anonymous`.
 - `data-integrity`: (optional) the `integrity` digest type for code & script resources. Defaults to plain `sha384`.
@@ -125,7 +125,7 @@ Trunk will copy script files found in the source HTML without content modificati
 
 ### JS Snippets
 
-JS snippets generated from the [wasm-bindgen JS snippets feature](https://rustwasm.github.io/docs/wasm-bindgen/reference/js-snippets.html) are automatically copied to the dist dir, hashed and ready to rock. No additional setup is required. Just use the feature in your application, and Trunk will take care of the rest.
+JS snippets generated from the [wasm-bindgen JS snippets feature](https://wasm-bindgen.github.io/wasm-bindgen/reference/js-snippets.html) are automatically copied to the dist dir, hashed and ready to rock. No additional setup is required. Just use the feature in your application, and Trunk will take care of the rest.
 
 ## Images & Other Resources
 

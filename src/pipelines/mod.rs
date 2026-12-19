@@ -327,12 +327,12 @@ impl AssetFile {
         };
 
         let file_name = if with_hash {
-            format!(
-                "{}-{:0>16x}.{}",
-                self.file_stem.to_string_lossy(),
-                seahash::hash(bytes.as_ref()),
-                self.ext.as_deref().unwrap_or_default()
-            )
+            let stem = self.file_stem.to_string_lossy();
+            let hash = seahash::hash(bytes.as_ref());
+            match self.ext.as_deref() {
+                Some(ext) => format!("{stem}-{hash:0>16x}.{ext}"),
+                None => format!("{stem}-{hash:0>16x}"),
+            }
         } else {
             self.file_name.to_string_lossy().into_owned()
         };
@@ -465,4 +465,30 @@ fn data_target_path(attrs: &Attrs) -> Result<Option<PathBuf>> {
         .map(|attr| attr.trim_end_matches('/'))
         .map(|val| val.parse())
         .transpose()?)
+}
+
+#[cfg(test)]
+mod asset_file_tests {
+    use super::*;
+
+    async fn copy_hashed(source_name: &str) -> Result<String> {
+        let tmp = tempfile::tempdir()?;
+        std::fs::write(tmp.path().join(source_name), b"x")?;
+        let asset = AssetFile::new(tmp.path(), PathBuf::from(source_name)).await?;
+        asset
+            .copy(tmp.path(), tmp.path(), true, false, AssetFileType::Other)
+            .await
+    }
+
+    #[tokio::test]
+    async fn hashed_name_without_extension_has_no_trailing_dot() -> Result<()> {
+        assert_eq!(copy_hashed("worker").await?, "worker-b80311ad719cdea3");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn hashed_name_keeps_extension() -> Result<()> {
+        assert_eq!(copy_hashed("app.css").await?, "app-b80311ad719cdea3.css");
+        Ok(())
+    }
 }

@@ -169,12 +169,17 @@ impl Project {
 
     /// Run `trunk build` with `pkg@1.0.0` served from a registry on 127.0.0.1.
     async fn build(&self, entries: Entries) -> Output {
-        self.build_with(Some(tarball(&entries(self))), valid_digests)
+        self.build_with(Some(tarball(&entries(self))), valid_digests, [])
             .await
     }
 
-    /// Like [`Project::build`], with control over the tarball and the announced digests.
-    async fn build_with(&self, tarball: Option<Vec<u8>>, digests: Digests) -> Output {
+    /// Like [`Project::build`], with control over the tarball, announced digests, and build arguments.
+    async fn build_with<'a>(
+        &self,
+        tarball: Option<Vec<u8>>,
+        digests: Digests,
+        args: impl IntoIterator<Item = &'a str>,
+    ) -> Output {
         let registry = serve_registry(tarball, digests).await;
         write(
             self.root.join("Trunk.toml"),
@@ -191,6 +196,7 @@ version = "1.0.0"
 
         tokio::process::Command::new(env!("CARGO_BIN_EXE_trunk"))
             .arg("build")
+            .args(args)
             .current_dir(&self.root)
             .env("TRUNK_SKIP_VERSION_CHECK", "true")
             .env("NO_PROXY", "127.0.0.1")
@@ -419,6 +425,7 @@ async fn verified(#[case] digests: Digests) {
         .build_with(
             Some(tarball(&[file("package/package.json", "{}")])),
             digests,
+            [],
         )
         .await;
     assert!(
@@ -455,6 +462,7 @@ async fn unverified(#[case] digests: Digests, #[case] message: &str) {
         .build_with(
             Some(tarball(&[file("package/package.json", "{}")])),
             digests,
+            [],
         )
         .await;
     let output_text = self::output(&output);
@@ -475,7 +483,7 @@ async fn unverified(#[case] digests: Digests, #[case] message: &str) {
 #[tokio::test]
 async fn missing_tarball() {
     let project = Project::new();
-    let output = project.build_with(None, valid_digests).await;
+    let output = project.build_with(None, valid_digests, []).await;
     let output_text = self::output(&output);
     assert!(
         !output.status.success(),
@@ -484,6 +492,28 @@ async fn missing_tarball() {
     assert!(
         output_text.contains("404"),
         "expected the status code in the output:\n{output_text}"
+    );
+    assert!(!project.install_dir.exists());
+}
+
+#[tokio::test]
+async fn offline_does_not_download() {
+    let project = Project::new();
+    let output = project
+        .build_with(
+            Some(tarball(&[file("package/package.json", "{}")])),
+            valid_digests,
+            ["--offline"],
+        )
+        .await;
+    let output_text = self::output(&output);
+    assert!(
+        !output.status.success(),
+        "trunk build succeeded:\n{output_text}"
+    );
+    assert!(
+        output_text.contains("unable to download in offline mode"),
+        "trunk build failed for another reason:\n{output_text}"
     );
     assert!(!project.install_dir.exists());
 }
