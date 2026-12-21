@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-c998af8d.js";
+            window.path_to_searchindex_js = "searchindex-a8703d86.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-f7b1248c.js"></script>
@@ -699,10 +699,10 @@ One for <code>windows</code>, one for <code>macos</code>, and one for <code>linu
 <li><code>data-wasm-opt-params</code>: (optional) run wasm-opt with the additional params. Only used in <code>--release</code> mode.</li>
 <li><code>data-keep-debug</code>: (optional) instruct <code>wasm-bindgen</code> to preserve debug info in the final WASM output, even for <code>--release</code> mode. This may conflict with the use of wasm-opt, so to be sure, it is recommended to set <code>data-wasm-opt="0"</code> when using this option.</li>
 <li><code>data-no-demangle</code>: (optional) instruct <code>wasm-bindgen</code> to not demangle Rust symbol names.</li>
-<li><code>data-reference-types</code>: (optional) instruct <code>wasm-bindgen</code> to enable <a href="https://rustwasm.github.io/docs/wasm-bindgen/reference/reference-types.html">reference types</a>.</li>
-<li><code>data-weak-refs</code>: (optional) instruct <code>wasm-bindgen</code> to enable <a href="https://rustwasm.github.io/docs/wasm-bindgen/reference/weak-references.html">weak references</a>.</li>
+<li><code>data-reference-types</code>: (optional) instruct <code>wasm-bindgen</code> to enable <a href="https://wasm-bindgen.github.io/wasm-bindgen/reference/reference-types.html">reference types</a>.</li>
+<li><code>data-weak-refs</code>: (optional) instruct <code>wasm-bindgen</code> to enable <a href="https://wasm-bindgen.github.io/wasm-bindgen/reference/weak-references.html">weak references</a>.</li>
 <li><code>data-typescript</code>: (optional) instruct <code>wasm-bindgen</code> to output Typescript bindings. Defaults to false.</li>
-<li><code>data-bindgen-target</code>: (optional) specifies the value of the <code>wasm-bindgen</code> <a href="https://rustwasm.github.io/wasm-bindgen/reference/deployment.html">flag <code>--target</code></a> (see link for possible values). Defaults to <code>no-modules</code>. The main use-case is to switch to <code>web</code> with <code>data-type="worker"</code> which reduces backwards <a href="https://caniuse.com/mdn-api_worker_worker_ecmascript_modules">compatibility</a> but with some <a href="https://rustwasm.github.io/wasm-bindgen/examples/without-a-bundler.html?highlight=no-modules#using-the-older---target-no-modules">advantages</a>.</li>
+<li><code>data-bindgen-target</code>: (optional) specifies the value of the <code>wasm-bindgen</code> <a href="https://wasm-bindgen.github.io/wasm-bindgen/reference/deployment.html">flag <code>--target</code></a> (see link for possible values). Defaults to <code>no-modules</code>. The main use-case is to switch to <code>web</code> with <code>data-type="worker"</code> which reduces backwards <a href="https://caniuse.com/mdn-api_worker_worker_ecmascript_modules">compatibility</a> but with some <a href="https://wasm-bindgen.github.io/wasm-bindgen/examples/without-a-bundler.html#using-the-older---target-no-modules">advantages</a>.</li>
 <li><code>data-loader-shim</code>: (optional) instruct <code>trunk</code> to create a loader shim for web workers. Defaults to false.</li>
 <li><code>data-cross-origin</code>: (optional) the <code>crossorigin</code> setting when loading the code &amp; script resources. Defaults to plain <code>anonymous</code>.</li>
 <li><code>data-integrity</code>: (optional) the <code>integrity</code> digest type for code &amp; script resources. Defaults to plain <code>sha384</code>.</li>
@@ -787,7 +787,7 @@ One for <code>windows</code>, one for <code>macos</code>, and one for <code>linu
 <li><code>data-target-path</code>: (optional) Path where the output is placed inside the dist dir. If not present, the directory is placed in the dist root. The path must be a relative path without <code>..</code>.</li>
 </ul>
 <h3 id="js-snippets"><a class="header" href="#js-snippets">JS Snippets</a></h3>
-<p>JS snippets generated from the <a href="https://rustwasm.github.io/docs/wasm-bindgen/reference/js-snippets.html">wasm-bindgen JS snippets feature</a> are automatically copied to the dist dir, hashed and ready to rock. No additional setup is required. Just use the feature in your application, and Trunk will take care of the rest.</p>
+<p>JS snippets generated from the <a href="https://wasm-bindgen.github.io/wasm-bindgen/reference/js-snippets.html">wasm-bindgen JS snippets feature</a> are automatically copied to the dist dir, hashed and ready to rock. No additional setup is required. Just use the feature in your application, and Trunk will take care of the rest.</p>
 <h2 id="images--other-resources"><a class="header" href="#images--other-resources">Images &amp; Other Resources</a></h2>
 <p>Images and other resource types can be copied into the <code>dist</code> dir by adding a link like this to your source HTML: <code>&lt;link data-trunk rel="copy-file" href="path/to/image"/&gt;</code>. Any normal file type is supported. This will cause Trunk to find the target resource, and copy it to the <code>dist</code> dir unmodified. No hashing will be applied. The link itself will be removed from the HTML. To copy an entire directory of assets/images, you can use the following HTML: <code>&lt;link data-trunk rel="copy-dir" href="path/to/images-dir"/&gt;</code>.</p>
 <p>This will allow your WASM application to reference images directly from the <code>dist</code> dir, and Trunk will ensure that the images are available in the <code>dist</code> dir to be served.</p>
@@ -886,6 +886,15 @@ you must delay that call until the application is started.</p>
 &lt;/script&gt;
 </code></pre>
 <p>Also see the vanilla example: <a href="https://github.com/trunk-rs/trunk/tree/main/examples/vanilla">https://github.com/trunk-rs/trunk/tree/main/examples/vanilla</a>.</p>
+<h2 id="startup-failure"><a class="header" href="#startup-failure">Startup failure</a></h2>
+<p>If loading or initializing the WebAssembly application throws an error, the event <code>TrunkApplicationStartupFailed</code> is
+emitted instead, and the error is re-thrown. The bindings are already assigned to the global variable at this point.
+When an <a href="#initializer">initializer</a> is used, its <code>onFailure</code> callback receives the error instead.</p>
+<p>The event will have custom details:</p>
+<pre><code class="language-javascript">{
+  error // The error thrown during startup
+}
+</code></pre>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="initializer"><a class="header" href="#initializer">Initializer</a></h1>
 <p>Since: <code>0.19.0-alpha.1</code>.</p>

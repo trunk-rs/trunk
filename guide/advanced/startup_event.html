@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-c998af8d.js";
+            window.path_to_searchindex_js = "../searchindex-a8703d86.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-f7b1248c.js"></script>
@@ -207,6 +207,15 @@
 &lt;/script&gt;
 </code></pre>
 <p>Also see the vanilla example: <a href="https://github.com/trunk-rs/trunk/tree/main/examples/vanilla">https://github.com/trunk-rs/trunk/tree/main/examples/vanilla</a>.</p>
+<h2 id="startup-failure"><a class="header" href="#startup-failure">Startup failure</a></h2>
+<p>If loading or initializing the WebAssembly application throws an error, the event <code>TrunkApplicationStartupFailed</code> is
+emitted instead, and the error is re-thrown. The bindings are already assigned to the global variable at this point.
+When an <a href="initializer.html">initializer</a> is used, its <code>onFailure</code> callback receives the error instead.</p>
+<p>The event will have custom details:</p>
+<pre><code class="language-javascript">{
+  error // The error thrown during startup
+}
+</code></pre>
 
                     </main>
 
