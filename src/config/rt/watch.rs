@@ -20,6 +20,22 @@ fn escape_literal(path: &str) -> String {
     }
 }
 
+/// Splits a leading `.` or `..` path component off a glob pattern, so it can be resolved against
+/// the literal base path instead of being part of the glob.
+fn split_leading_dot_component(pattern: &str) -> Option<(&str, &str)> {
+    for dots in ["..", "."] {
+        let Some(tail) = pattern.strip_prefix(dots) else {
+            continue;
+        };
+        let is_separator = |c: char| c == '/' || (cfg!(windows) && c == '\\');
+        if !tail.starts_with(is_separator) {
+            continue;
+        }
+        return Some((dots, tail.trim_start_matches(is_separator)));
+    }
+    None
+}
+
 fn escape_path(path: &Path) -> anyhow::Result<String> {
     let Some(path) = path.to_str() else {
         return Err(anyhow!("could not convert {:?} to str", path));
@@ -80,19 +96,25 @@ impl GlobMatcher {
     }
 
     pub fn add_path_glob(&mut self, base: &Path, pattern: &str) -> anyhow::Result<()> {
-        let Some(base_str) = base.to_str() else {
-            return Err(anyhow!("could not convert {:?} to str", base));
-        };
         if Path::new(pattern).is_absolute() {
             self.add(Glob::new(pattern)?)?;
             return Ok(());
         }
-        let joined = base.join(pattern);
+        let mut prefix = base.to_path_buf();
+        let mut rest = pattern;
+        while let Some((component, tail)) = split_leading_dot_component(rest) {
+            prefix.push(component);
+            rest = tail;
+        }
+        let Some(prefix_str) = prefix.to_str() else {
+            return Err(anyhow!("could not convert {:?} to str", prefix));
+        };
+        let joined = prefix.join(rest);
         let Some(joined) = joined.to_str() else {
             return Err(anyhow!("could not convert {:?} to str", joined));
         };
-        let glob = match joined.strip_prefix(base_str) {
-            Some(rest) => format!("{}{}", escape_literal(base_str), rest),
+        let glob = match joined.strip_prefix(prefix_str) {
+            Some(tail) => format!("{}{}", escape_literal(prefix_str), tail),
             None => joined.to_string(),
         };
         self.add(Glob::new(&glob)?)?;
@@ -328,6 +350,46 @@ mod tests {
             watch
                 .ignored_paths
                 .is_match(root.join("cache").join("a.txt"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn leading_dot_components_are_split_off_the_pattern() {
+        assert_eq!(
+            split_leading_dot_component("../cache/**"),
+            Some(("..", "cache/**"))
+        );
+        assert_eq!(
+            split_leading_dot_component("./cache/**"),
+            Some((".", "cache/**"))
+        );
+        assert_eq!(
+            split_leading_dot_component(".//cache"),
+            Some((".", "cache"))
+        );
+        assert_eq!(split_leading_dot_component(".hidden/**"), None);
+        assert_eq!(split_leading_dot_component("..cache/**"), None);
+        assert_eq!(split_leading_dot_component("cache/../x"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn parent_ignore_glob_keeps_literal_project_directories() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("my[app]").join("project");
+        let watch = watch_for(&dir, &["..\\cache\\**"])?;
+        let root = dir.canonicalize()?;
+        let parent = root.parent().expect("project has a parent");
+        assert!(
+            watch
+                .ignored_paths
+                .is_match(parent.join("cache").join("a.txt"))
+        );
+        assert!(
+            !watch
+                .ignored_paths
+                .is_match(parent.join("src").join("a.txt"))
         );
         Ok(())
     }
