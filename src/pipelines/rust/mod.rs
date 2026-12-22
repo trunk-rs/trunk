@@ -124,6 +124,8 @@ pub enum RustAppType {
     Main,
     /// Used as a web worker.
     Worker,
+    /// Used as a shared web worker.
+    SharedWorker,
 }
 
 impl FromStr for RustAppType {
@@ -133,6 +135,7 @@ impl FromStr for RustAppType {
         match s {
             "main" => Ok(RustAppType::Main),
             "worker" => Ok(RustAppType::Worker),
+            "shared-worker" => Ok(RustAppType::SharedWorker),
             _ => bail!(
                 r#"unknown `data-type="{}"` value for <link data-trunk rel="rust" .../> attr; please ensure the value is lowercase and is a supported type"#,
                 s
@@ -201,7 +204,7 @@ impl RustApp {
             .transpose()?
             .unwrap_or(match app_type {
                 RustAppType::Main => WasmBindgenTarget::Web,
-                RustAppType::Worker => WasmBindgenTarget::NoModules,
+                RustAppType::Worker | RustAppType::SharedWorker => WasmBindgenTarget::NoModules,
             });
         let compression_algorithm = CompressionAlgorithm::from_attrs(&attrs)?;
         let compression_level = CompressionLevel::from_attrs(&attrs)?;
@@ -221,7 +224,7 @@ impl RustApp {
         let loader_shim = attrs.contains_key("data-loader-shim");
         if loader_shim {
             ensure!(
-                app_type == RustAppType::Worker,
+                app_type != RustAppType::Main,
                 "Loader shim has no effect when data-type is \"main\"!"
             );
         }
@@ -734,11 +737,11 @@ impl RustApp {
         }
 
         if self.loader_shim {
-            let shim = match self.wasm_bindgen_target {
-                WasmBindgenTarget::Web => {
+            let shim = match (&self.app_type, &self.wasm_bindgen_target) {
+                (RustAppType::Worker, WasmBindgenTarget::Web) => {
                     format!("import init from './{hashed_js_name}';await init();")
                 }
-                WasmBindgenTarget::NoModules => {
+                (RustAppType::Worker, WasmBindgenTarget::NoModules) => {
                     if wasm_bindgen_features.init_with_object {
                         format!(
                             r#"importScripts("./{hashed_js_name}");wasm_bindgen({{ module_or_path: "./{hashed_wasm_name}" }});"#,
@@ -749,9 +752,42 @@ impl RustApp {
                         )
                     }
                 }
+                (RustAppType::SharedWorker, target) => {
+                    let (import, init) = if *target == WasmBindgenTarget::Web {
+                        (
+                            format!(r#"import init from './{hashed_js_name}'"#),
+                            "await init();".into(),
+                        )
+                    } else {
+                        (
+                            format!(r#"importScripts("./{hashed_js_name}");"#),
+                            if wasm_bindgen_features.init_with_object {
+                                format!(r#"await wasm_bindgen("./{hashed_wasm_name}");"#)
+                            } else {
+                                format!(
+                                    r#"await wasm_bindgen({{ module_or_path: "./{hashed_wasm_name}" }});"#
+                                )
+                            },
+                        )
+                    };
+
+                    format!(
+                        r#"{import}
+let initialized=false;
+async function initial_handler(e) {{
+	if (initialized)
+		return;
+	removeEventListener(self, initial_handler);
+	{init}
+	initialized = true;
+	self.dispatchEvent(e);
+}};
+self.addEventListener("connect", initial_handler);"#
+                    )
+                }
                 _ => bail!(
                     "Loader shim can only be created for data-bindgen-target \"web\" or \
-                     \"no-modules\"!"
+                     \"no-modules\" and data-type \"worker\" or \"shared-worker\"!"
                 ),
             };
 
@@ -917,7 +953,10 @@ impl RustApp {
     async fn hashed_base(&self, path: &Path) -> Result<String> {
         // Skip the hashed file name for workers as their file name must be named at runtime.
         // Therefore, workers use the Cargo binary name for file naming.
-        if self.app_type == RustAppType::Worker {
+        if matches!(
+            self.app_type,
+            RustAppType::Worker | RustAppType::SharedWorker
+        ) {
             return Ok(self.name.clone());
         }
 
