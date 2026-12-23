@@ -152,9 +152,8 @@ impl RustApp {
         id: usize,
     ) -> Result<Self> {
         // Build the path to the target asset.
-        let manifest_href = attrs
-            .get(ATTR_HREF)
-            .map(|attr| {
+        let manifest_href = match attrs.get(ATTR_HREF) {
+            Some(attr) => {
                 let mut path = PathBuf::new();
                 path.extend(attr.split('/'));
                 if !path.is_absolute() {
@@ -164,8 +163,11 @@ impl RustApp {
                     path = path.join("Cargo.toml");
                 }
                 path
-            })
-            .unwrap_or_else(|| html_dir.join("Cargo.toml"));
+            }
+            None => find_default_manifest(&cfg, &html_dir)
+                .await?
+                .unwrap_or_else(|| html_dir.join("Cargo.toml")),
+        };
         let bin = attrs.get("data-bin").map(|attr| attr.to_string());
         let target_name = attrs.get("data-target-name").map(|attr| attr.to_string());
         let keep_debug = attrs.contains_key("data-keep-debug");
@@ -345,12 +347,10 @@ impl RustApp {
         html_dir: Arc<PathBuf>,
         ignore_chan: Option<mpsc::Sender<Vec<PathBuf>>>,
     ) -> Result<Option<Self>> {
-        let path = html_dir.join("Cargo.toml");
-
-        if !tokio::fs::try_exists(&path).await? {
+        let Some(path) = find_default_manifest(&cfg, &html_dir).await? else {
             // no Cargo.toml found, don't assume a project
             return Ok(None);
-        }
+        };
 
         let manifest = CargoMetadata::new(&path).await?;
         let name = manifest.package.name.to_string();
@@ -1145,6 +1145,27 @@ impl RustApp {
     }
 }
 
+/// Find the `Cargo.toml` to use when none was explicitly set.
+///
+/// The one next to the HTML file takes precedence over the one in the working directory, which is
+/// the directory of the Trunk configuration.
+async fn find_default_manifest(cfg: &RtcBuild, html_dir: &Path) -> Result<Option<PathBuf>> {
+    let path = html_dir.join("Cargo.toml");
+    if fs::try_exists(&path).await? {
+        return Ok(Some(path));
+    }
+
+    let path = cfg.working_directory.join("Cargo.toml");
+    if !fs::try_exists(&path).await? {
+        return Ok(None);
+    }
+
+    // A virtual workspace has no package which could be built, so don't assume a project.
+    let manifest: toml::Table = toml::from_str(&fs::read_to_string(&path).await?)
+        .with_context(|| format!("error parsing '{}'", path.display()))?;
+    Ok(manifest.contains_key("package").then_some(path))
+}
+
 fn wasm_bindgen_environment_hash(
     vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
 ) -> String {
@@ -1199,5 +1220,58 @@ mod non_unicode_environment_test {
             )])
         };
         assert_ne!(digest(0xfe), digest(0xff));
+    }
+}
+
+#[cfg(test)]
+mod default_manifest_tests {
+    use super::*;
+
+    const VIRTUAL_WORKSPACE: &str = "[workspace]\nmembers = []\n";
+
+    fn package(name: &str) -> String {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.0.0\"\n\n[workspace]\n")
+    }
+
+    /// Set up a project having its HTML file in the `web` directory, and get the names of the
+    /// packages found without a rust link, and with a rust link having no `href`.
+    async fn find(root: Option<&str>, html_dir: Option<&str>) -> Result<[Option<String>; 2]> {
+        let tmpdir = tempfile::tempdir()?;
+        let web = tmpdir.path().join("web");
+        for (dir, manifest) in [(tmpdir.path(), root), (&web, html_dir)] {
+            fs::create_dir_all(dir.join("src")).await?;
+            if let Some(manifest) = manifest {
+                fs::write(dir.join("Cargo.toml"), manifest).await?;
+                fs::write(dir.join("src/main.rs"), "fn main() {}").await?;
+            }
+        }
+
+        let cfg = Arc::new(RtcBuild::new_test(tmpdir.path()).await?);
+        let web = Arc::new(web);
+        let default = RustApp::new_default(cfg.clone(), web.clone(), None).await?;
+        let link = RustApp::new(cfg, web, None, Attrs::new(), 0).await.ok();
+        Ok([default, link].map(|app| app.map(|app| app.name)))
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_working_directory() -> Result<()> {
+        let found = find(Some(&package("root")), None).await?;
+        assert_eq!(found, [Some("root".into()), Some("root".into())]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn prefers_html_directory() -> Result<()> {
+        let found = find(Some(&package("root")), Some(&package("web"))).await?;
+        assert_eq!(found, [Some("web".into()), Some("web".into())]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn no_package_found() -> Result<()> {
+        assert_eq!(find(None, None).await?, [None, None]);
+        // there's no package to build in a virtual workspace, so this must not be an error
+        assert_eq!(find(Some(VIRTUAL_WORKSPACE), None).await?, [None, None]);
+        Ok(())
     }
 }
