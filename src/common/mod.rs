@@ -33,6 +33,9 @@ static CWD: LazyLock<PathBuf> =
     LazyLock::new(|| std::env::current_dir().expect("error getting current dir"));
 
 /// A utility function to recursively copy a directory.
+///
+/// Links are followed, so the target contains copies of the files and directories they point to.
+/// A link which would make the copy recurse into itself is an error.
 pub async fn copy_dir_recursive<F, T>(from_dir: F, to_dir: T) -> Result<HashSet<PathBuf>>
 where
     F: AsRef<Path> + Debug + Send + 'static,
@@ -51,16 +54,36 @@ where
         ));
     }
 
-    // Target is created if missing.
-    if tokio::fs::metadata(to).await.is_err() {
-        tokio::fs::create_dir_all(to)
-            .await
-            .with_context(|| format!("Unable to create target directory '{to:?}'."))?;
-    }
+    create_target_dir(to).await?;
+
+    // Links are resolved to canonical paths, so these must be canonical to be compared with them.
+    let canonical_from = canonicalize(from).await?;
+    let canonical_to = canonicalize(to).await?;
 
     let mut collector = HashSet::new();
+    copy_dir_contents(
+        from,
+        to,
+        &canonical_to,
+        &mut vec![canonical_from],
+        &mut collector,
+    )
+    .await?;
 
-    // Copy files and recursively handle nested directories.
+    Ok(collector)
+}
+
+/// Copy the content of `from` into the existing directory `to`.
+///
+/// `parents` has the canonical paths of all directories currently being copied, ending with `from`.
+/// `canonical_root` is the canonical path of the directory the whole copy is written to.
+async fn copy_dir_contents(
+    from: &Path,
+    to: &Path,
+    canonical_root: &Path,
+    parents: &mut Vec<PathBuf>,
+    collector: &mut HashSet<PathBuf>,
+) -> Result<()> {
     let mut read_dir = tokio::fs::read_dir(from)
         .await
         .context(anyhow!("Unable to read dir"))?;
@@ -69,21 +92,73 @@ where
         .await
         .context(anyhow!("Unable to read next dir entry"))?
     {
-        if entry.file_type().await?.is_dir() {
-            let files = Box::pin(async move {
-                copy_dir_recursive(entry.path(), to.join(entry.file_name())).await
-            })
-            .await?;
-            collector.extend(files);
+        let path = entry.path();
+        let to = to.join(entry.file_name());
+
+        // The file type of an entry is the one of the link, not the one of its target.
+        let file_type = entry.file_type().await?;
+        let is_link = file_type.is_symlink();
+        let is_dir = if is_link {
+            tokio::fs::metadata(&path)
+                .await
+                .with_context(|| format!("Unable to follow link {path:?}"))?
+                .is_dir()
         } else {
-            let to = to.join(entry.file_name());
+            file_type.is_dir()
+        };
+
+        if !is_dir {
             // Does overwrite!
-            tokio::fs::copy(entry.path(), &to).await?;
+            tokio::fs::copy(&path, &to).await?;
             collector.insert(to);
+            continue;
         }
+
+        let canonical_path = canonicalize(&path).await?;
+        if is_link
+            && parents
+                .iter()
+                .map(PathBuf::as_path)
+                .chain([canonical_root])
+                .any(|dir| dir.starts_with(&canonical_path))
+        {
+            bail!(
+                "Unable to copy link '{}', as its target '{}' contains the link itself or the output directory",
+                path.display(),
+                canonical_path.display()
+            );
+        }
+
+        create_target_dir(&to).await?;
+        parents.push(canonical_path);
+        Box::pin(copy_dir_contents(
+            &path,
+            &to,
+            canonical_root,
+            parents,
+            collector,
+        ))
+        .await?;
+        parents.pop();
     }
 
-    Ok(collector)
+    Ok(())
+}
+
+/// Create a directory if it is missing.
+async fn create_target_dir(dir: &Path) -> Result<()> {
+    if fs::metadata(dir).await.is_err() {
+        fs::create_dir_all(dir)
+            .await
+            .with_context(|| format!("Unable to create target directory '{dir:?}'."))?;
+    }
+    Ok(())
+}
+
+async fn canonicalize(path: &Path) -> Result<PathBuf> {
+    fs::canonicalize(path)
+        .await
+        .with_context(|| format!("error taking canonical path of {path:?}"))
 }
 
 /// A utility function to recursively delete a directory.
