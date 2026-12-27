@@ -52,6 +52,19 @@ pub fn pattern_evaluate(template: &str, params: &HashMap<String, String>) -> Str
     result
 }
 
+/// Pick the first selector in `candidates` that matches an element in `dom`.
+fn injection_target(
+    dom: &Document,
+    candidates: &[&'static str],
+) -> anyhow::Result<Option<&'static str>> {
+    for candidate in candidates {
+        if dom.has_element(candidate)? {
+            return Ok(Some(candidate));
+        }
+    }
+    Ok(None)
+}
+
 impl RustAppOutput {
     pub async fn finalize(self, dom: &mut Document) -> anyhow::Result<()> {
         if self.r#type == RustAppType::Worker {
@@ -68,13 +81,7 @@ impl RustAppOutput {
             return Ok(());
         }
 
-        let (base, js, wasm, head, body) = (
-            &self.cfg.public_url,
-            &self.js_output,
-            &self.wasm_output,
-            "html head",
-            "html body",
-        );
+        let (base, js, wasm) = (&self.cfg.public_url, &self.js_output, &self.wasm_output);
         let (pattern_script, pattern_preload) =
             (&self.cfg.pattern_script, &self.cfg.pattern_preload);
         let mut params = self.cfg.pattern_params.clone();
@@ -83,16 +90,26 @@ impl RustAppOutput {
         params.insert("wasm".to_owned(), wasm.clone());
         params.insert("crossorigin".to_owned(), self.cross_origin.to_string());
 
-        if let Some(pattern) = pattern_preload {
-            dom.append_html(head, &pattern_evaluate(pattern, &params))?;
-        } else {
-            self.integrities.clone().build().inject(
-                dom,
-                head,
-                base,
-                self.cross_origin,
-                &self.cfg.create_nonce,
-            )?;
+        // Without a `<head>`, fall back to `<html>`, mirroring the autoreload
+        // injection: the browser moves the preload links into the head or
+        // body it creates. Appending to a missing `<head>` would silently
+        // drop the preload and SRI links instead.
+        let sri = self.integrities.clone().build();
+        if pattern_preload.is_some() || !sri.integrities.is_empty() {
+            match injection_target(dom, &["html head", "head", "html", "body"])? {
+                Some(head) => {
+                    if let Some(pattern) = pattern_preload {
+                        dom.append_html(head, &pattern_evaluate(pattern, &params))?;
+                    } else {
+                        sri.inject(dom, head, base, self.cross_origin, &self.cfg.create_nonce)?;
+                    }
+                }
+                None => {
+                    tracing::warn!(
+                        "document has neither a <head>, a <body>, nor an <html> element, the preload links were not injected"
+                    );
+                }
+            }
         }
 
         let script = match pattern_script {
@@ -103,12 +120,14 @@ impl RustAppOutput {
         match self.id {
             Some(id) => dom.replace_with_html(&trunk_id_selector(id), &script)?,
             None => {
-                if !dom.has_element(body)? {
-                    bail!(
-                        r#"Document has neither a <link data-trunk rel="rust"/> nor a <body>. Either one must be present."#
-                    );
+                // Without a `<body>`, fall back to `<html>` as well: the
+                // browser puts the script into the body it creates.
+                match injection_target(dom, &["html body", "body", "html", "head"])? {
+                    Some(body) => dom.append_html(body, &script)?,
+                    None => bail!(
+                        r#"Document has neither a <link data-trunk rel="rust"/>, a <body>, a <head>, nor an <html> element. One of them must be present."#
+                    ),
                 }
-                dom.append_html(body, &script)?
             }
         }
 
@@ -220,5 +239,87 @@ try {{
                 },
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::processing::integrity::IntegrityType;
+
+    async fn finalize(html: &str) -> anyhow::Result<String> {
+        let tmpdir = tempfile::tempdir().expect("must create temp directory");
+        let mut cfg = RtcBuild::new_test(tmpdir.path())
+            .await
+            .expect("must create build config");
+        cfg.pattern_preload = Some(r#"<link rel="preload" href="{base}{wasm}">"#.to_owned());
+        let output = RustAppOutput {
+            cfg: Arc::new(cfg),
+            id: None,
+            js_output: "app.js".to_owned(),
+            wasm_output: "app_bg.wasm".to_owned(),
+            wasm_size: 0,
+            r#type: RustAppType::Main,
+            cross_origin: CrossOrigin::Anonymous,
+            integrities: SriBuilder::new(IntegrityType::None),
+            import_bindings: false,
+            import_bindings_name: None,
+            compression_algorithm: None,
+            initializer: None,
+            wasm_bindgen_features: WasmBindgenFeatures {
+                init_with_object: true,
+            },
+        };
+        let mut doc = Document::new(html, Default::default()).expect("must parse HTML");
+        output.finalize(&mut doc).await?;
+        Ok(String::from_utf8(doc.into_inner()).expect("must be UTF-8"))
+    }
+
+    #[tokio::test]
+    async fn preload_and_script_without_head_or_body_go_into_html() {
+        let html = finalize("<html></html>").await.expect("must finalize");
+        assert!(html.contains(r#"<link rel="preload""#), "{html}");
+        assert!(html.contains("import init"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn preload_without_head_goes_into_html() {
+        let html = finalize("<html><body></body></html>")
+            .await
+            .expect("must finalize");
+        assert!(html.contains(r#"<link rel="preload""#), "{html}");
+        assert!(html.contains("import init"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn script_without_body_goes_into_html() {
+        let html = finalize("<html><head></head></html>")
+            .await
+            .expect("must finalize");
+        assert!(html.contains(r#"<link rel="preload""#), "{html}");
+        assert!(html.contains("import init"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn head_and_body_are_still_preferred() {
+        let html = finalize("<html><head></head><body></body></html>")
+            .await
+            .expect("must finalize");
+        assert!(html.contains("<head><link rel=\"preload\""), "{html}");
+        assert!(html.contains("</script></body>"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn fragments_without_html_still_get_preload_and_script() {
+        for html in ["<body></body>", "<head></head>"] {
+            let html = finalize(html).await.expect("must finalize");
+            assert!(html.contains(r#"<link rel="preload""#), "{html}");
+            assert!(html.contains("import init"), "{html}");
+        }
+    }
+
+    #[tokio::test]
+    async fn document_without_any_target_element_errors() {
+        assert!(finalize("<p>hello</p>").await.is_err());
     }
 }
