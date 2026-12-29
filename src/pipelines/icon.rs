@@ -72,7 +72,7 @@ impl Icon {
         let rel_path = crate::common::strip_prefix(&self.asset.path);
         tracing::debug!(path = ?rel_path, "copying & hashing icon");
         let mime_type = mime_guess::from_path(&self.asset.path).first_or_octet_stream();
-        let image_type = match mime_type.type_().as_str() {
+        let image_type = match mime_type.essence_str() {
             "image/png" => ImageType::Png,
             _ => ImageType::Other,
         };
