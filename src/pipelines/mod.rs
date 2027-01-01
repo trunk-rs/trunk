@@ -7,6 +7,8 @@ mod copy_file_test;
 mod css;
 mod html;
 mod icon;
+#[cfg(test)]
+mod icon_test;
 mod inline;
 mod js;
 mod node_packages;
@@ -315,7 +317,10 @@ impl AssetFile {
                         bytes.as_ref(),
                         &Options::from_preset(PNG_OPTIMIZATION_LEVEL),
                     )
-                    .with_context(|| format!("error optimizing PNG {:?}", self.path))?,
+                    .unwrap_or_else(|err| {
+                        tracing::warn!("PNG optimization failed, skipping {:?}: {err}", self.path);
+                        bytes
+                    }),
                     ImageType::Other => bytes,
                 },
                 AssetFileType::Js => minify_js(bytes, JsModuleType::Global),

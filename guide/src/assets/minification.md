@@ -27,4 +27,4 @@ The following table lists what is used to minify each kind of output, as impleme
 | Tailwind CSS (`rel="tailwind-css"`)                                       | The Tailwind CSS executable, with `--minify`                                                  |
 | PNG icons (`rel="icon"`)                                                  | [`oxipng`](https://crates.io/crates/oxipng)                                                   |
 
-If a JavaScript or CSS file cannot be parsed or minified, Trunk logs a warning and keeps the original content.
+If a JavaScript, CSS or PNG file cannot be parsed or minified, Trunk logs a warning and keeps the original content.
