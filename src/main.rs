@@ -40,6 +40,9 @@ fn main() -> Result<ExitCode> {
 }
 
 #[cfg(all(feature = "rustls", not(feature = "rustls-aws-lc")))]
+// ring is deprecated by rustls for its lack of post-quantum support. We keep it as the default, as it
+// is easier to build. Only this variant may use it, all others must not allow the deprecation.
+#[allow(deprecated)]
 fn install_rustls_crypto_provider() -> Result<()> {
     rustls_provider::crypto::ring::default_provider()
         .install_default()
