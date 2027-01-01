@@ -97,8 +97,15 @@ fn make_outbound_request(
 
     // get the host header value from the outbound request
 
-    let Some(outbound_host) = outbound_uri.authority().map(|authority| authority.host()) else {
+    let Some(authority) = outbound_uri.authority() else {
         anyhow::bail!("No host found in outbound URI");
+    };
+    // The header needs the port, unless it is the default one of the scheme.
+    let outbound_host = match (outbound_uri.scheme_str(), authority.port_u16()) {
+        (_, None) | (Some("http" | "ws"), Some(80)) | (Some("https" | "wss"), Some(443)) => {
+            authority.host().to_string()
+        }
+        (_, Some(port)) => format!("{}:{port}", authority.host()),
     };
 
     // forward all inbound headers
@@ -114,7 +121,7 @@ fn make_outbound_request(
             if key == HOST {
                 // Except for the host header, which we replace with the backend host value.
                 // We also provide the original information in the XFH, XFP headers.
-                request = request.header(HOST, outbound_host);
+                request = request.header(HOST, &outbound_host);
                 request = request.header(X_FORWARDED_HOST, value);
                 request = request.header(X_FORWARDED_PROTO, inbound_proto);
             } else {
@@ -187,13 +194,21 @@ impl ProxyHandlerHttp {
     ) -> ServerResult<Response<Body>> {
         // Construct the outbound URI & build a new request to be sent to the proxy backend.
         let outbound_uri = make_outbound_uri(&state.backend, req.uri())?;
-        let outbound_req = make_outbound_request(
+        let mut outbound_req = make_outbound_request(
             &state.proto,
             &outbound_uri,
             req.method().clone(),
             req.headers().clone(),
             state.request_headers.clone(),
         )?;
+
+        // Unless it was overridden, let the client set the Host header, so that it matches the
+        // target of each redirect too.
+        if !state.request_headers.contains_key(HOST)
+            && let Some(headers) = outbound_req.headers_mut()
+        {
+            headers.remove(HOST);
+        }
 
         // set body
         let outbound_req = outbound_req
@@ -425,7 +440,12 @@ mod tests {
         },
     };
 
-    use super::{X_FORWARDED_HOST, make_outbound_request};
+    use super::{ProxyHandlerHttp, X_FORWARDED_HOST, make_outbound_request};
+    use axum::{
+        body::Body,
+        extract::{Request, State},
+        response::{IntoResponse, Redirect},
+    };
 
     #[test]
     fn make_outbound_uri_two_base_paths() {
@@ -485,6 +505,121 @@ mod tests {
             make_outbound_uri(&backend, &request).expect("Unexpected error"),
             Uri::from_static("https://backend/sub/auth")
         )
+    }
+
+    #[test]
+    fn make_outbound_request_host_header() {
+        for (backend, expected) in [
+            ("http://localhost:9000/api/", "localhost:9000"),
+            ("http://[::1]:9000/", "[::1]:9000"),
+            ("http://user:pass@localhost:9000/", "localhost:9000"),
+            ("ws://localhost:9000/", "localhost:9000"),
+            ("http://localhost:443/", "localhost:443"),
+            ("http://localhost:80/", "localhost"),
+            ("wss://localhost:443/", "localhost"),
+            ("https://backend/", "backend"),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(HOST, HeaderValue::from_static("localhost:8080"));
+
+            let request = make_outbound_request(
+                "http",
+                &Uri::from_static(backend),
+                http::Method::GET,
+                headers,
+                Default::default(),
+            )
+            .expect("Failed to create request")
+            .body(())
+            .expect("Failed to build request");
+
+            assert_eq!(request.headers()[HOST], expected, "{backend}");
+            assert_eq!(request.headers()[X_FORWARDED_HOST], "localhost:8080");
+        }
+    }
+
+    #[tokio::test]
+    async fn proxy_http_request_host_header() {
+        // Only plain HTTP is used, but rustls still needs a provider. It is given to the client
+        // alone, as `tls_provider_is_configured_for_reqwest` installs the process-wide one.
+        fn client() -> reqwest::Client {
+            let builder = reqwest::Client::builder().no_proxy();
+            #[cfg(any(feature = "rustls", feature = "rustls-aws-lc"))]
+            let builder = {
+                #[cfg(feature = "rustls")]
+                #[allow(deprecated)]
+                let provider = rustls_provider::crypto::ring::default_provider();
+                #[cfg(not(feature = "rustls"))]
+                let provider = rustls_provider::crypto::aws_lc_rs::default_provider();
+
+                builder.tls_backend_preconfigured(
+                    rustls_provider::ClientConfig::builder_with_provider(std::sync::Arc::new(
+                        provider,
+                    ))
+                    .with_safe_default_protocol_versions()
+                    .expect("Failed to select TLS versions")
+                    .with_root_certificates(rustls_provider::RootCertStore::empty())
+                    .with_no_client_auth(),
+                )
+            };
+            builder.build().expect("Failed to create client")
+        }
+
+        // Answers with the Host header it received, or redirects to the given URL.
+        async fn backend(redirect_to: Option<String>) -> String {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("Failed to bind");
+            let addr = listener.local_addr().expect("Failed to get address");
+            let router = axum::Router::new().fallback(move |headers: HeaderMap| async move {
+                match redirect_to {
+                    Some(url) => Redirect::temporary(&url).into_response(),
+                    None => headers[HOST]
+                        .to_str()
+                        .expect("Invalid Host header")
+                        .to_string()
+                        .into_response(),
+                }
+            });
+            tokio::spawn(async move { axum::serve(listener, router).await });
+            addr.to_string()
+        }
+
+        // Sends one request through the proxy and returns what the backend answered.
+        async fn proxy(backend: &str, request_headers: HeaderMap) -> String {
+            let handler = ProxyHandlerHttp::new(
+                "http".to_string(),
+                client(),
+                format!("http://{backend}/")
+                    .parse()
+                    .expect("Invalid backend URL"),
+                request_headers,
+                None,
+            );
+            let request = Request::builder()
+                .uri("/")
+                .header(HOST, "localhost:8080")
+                .body(Body::empty())
+                .expect("Failed to build request");
+
+            let response = ProxyHandlerHttp::proxy_http_request(State(handler), request)
+                .await
+                .unwrap_or_else(|_| panic!("Failed to proxy request"));
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("Failed to read response");
+            String::from_utf8(body.to_vec()).expect("Invalid response")
+        }
+
+        let target = backend(None).await;
+        assert_eq!(proxy(&target, Default::default()).await, target);
+
+        let redirecting = backend(Some(format!("http://{target}/"))).await;
+        assert_eq!(proxy(&redirecting, Default::default()).await, target);
+
+        let mut headers = HeaderMap::new();
+        headers.insert(HOST, HeaderValue::from_static("override.example"));
+        assert_eq!(proxy(&target, headers).await, "override.example");
     }
 
     #[test]
