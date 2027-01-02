@@ -142,7 +142,7 @@ async fn ok_run_target_path_copy() -> Result<()> {
 }
 
 /// Create a link to a directory: a junction on Windows, as symlinks need extra privileges there.
-fn link_dir(target: &Path, link: &Path) -> Result<()> {
+pub(crate) fn link_dir(target: &Path, link: &Path) -> Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::symlink(target, link)?;
     #[cfg(windows)]

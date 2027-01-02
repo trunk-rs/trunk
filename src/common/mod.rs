@@ -35,7 +35,7 @@ static CWD: LazyLock<PathBuf> =
 /// A utility function to recursively copy a directory.
 ///
 /// Links are followed, so the target contains copies of the files and directories they point to.
-/// A link which would make the copy recurse into itself is an error.
+/// A directory or link which would make the copy recurse into itself is an error.
 pub async fn copy_dir_recursive<F, T>(from_dir: F, to_dir: T) -> Result<HashSet<PathBuf>>
 where
     F: AsRef<Path> + Debug + Send + 'static,
@@ -59,6 +59,13 @@ where
     // Links are resolved to canonical paths, so these must be canonical to be compared with them.
     let canonical_from = canonicalize(from).await?;
     let canonical_to = canonicalize(to).await?;
+    if canonical_to.starts_with(&canonical_from) {
+        bail!(
+            "Unable to copy directory '{}', as it contains the output directory '{}'",
+            canonical_from.display(),
+            canonical_to.display()
+        );
+    }
 
     let mut collector = HashSet::new();
     copy_dir_contents(
