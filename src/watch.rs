@@ -315,24 +315,13 @@ impl WatchSystem {
     }
 
     fn update_ignore_list(&mut self, arg_path: PathBuf) {
-        let Some(path) = arg_path.to_str() else {
-            tracing::warn!("could not convert {arg_path:?} to str");
+        if let Err(err) = self.ignored_paths.add_path(&arg_path) {
+            tracing::warn!("could not ignore {arg_path:?}: {err:?}");
             return;
-        };
-        let path = match globset::Glob::new(path) {
-            Ok(path) => path,
-            Err(err) => {
-                tracing::warn!("invalid glob: {err:?}");
-                return;
-            }
-        };
-
-        // SAFETY: All previous patterns are valid, and so is
-        // the new one being added, so this should never panic.
-        #[allow(clippy::expect_used)]
-        self.ignored_paths
-            .add(path)
-            .expect("all patterns to be valid");
+        }
+        if let Err(err) = self.ignored_paths.add_path_glob(&arg_path, "**") {
+            tracing::warn!("could not ignore contents of {arg_path:?}: {err:?}");
+        }
     }
 }
 
@@ -412,4 +401,51 @@ fn build_error_reason(error: anyhow::Error) -> String {
     }
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{
+        Configuration,
+        rt::{BuildOptions, CoreOptions, WatchOptions},
+    };
+
+    #[tokio::test]
+    async fn ignore_list_update_matches_special_characters_literally() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        std::fs::write(tmp.path().join("index.html"), "<html></html>")?;
+        let cfg = RtcWatch::new(
+            Configuration::default(),
+            WatchOptions {
+                build: BuildOptions {
+                    core: CoreOptions {
+                        working_directory: tmp.path().to_path_buf(),
+                    },
+                    inject_autoloader: false,
+                },
+                poll: None,
+                enable_cooldown: false,
+                clear_screen: false,
+                no_error_reporting: false,
+            },
+        )?;
+        let (shutdown, _) = broadcast::channel(1);
+        let mut system = WatchSystem::new(Arc::new(cfg), shutdown, None, None).await?;
+
+        let target = tmp.path().join("pkg[1]/target");
+        system.update_ignore_list(target.clone());
+        let brace = tmp.path().join("pkg{2");
+        system.update_ignore_list(brace.clone());
+
+        assert!(system.ignored_paths.is_match(&target));
+        assert!(system.ignored_paths.is_match(target.join("debug/app.wasm")));
+        assert!(system.ignored_paths.is_match(&brace));
+        assert!(
+            !system
+                .ignored_paths
+                .is_match(tmp.path().join("pkg1/target"))
+        );
+        Ok(())
+    }
 }
