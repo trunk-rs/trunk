@@ -1,11 +1,12 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
 use crate::config::rt::RtcBuild;
 use crate::pipelines::ATTR_HREF;
+use crate::pipelines::copy_dir_test::link_dir;
 use crate::pipelines::copy_file::*;
 
 /// A fixture for setting up basic test config.
@@ -87,6 +88,88 @@ async fn ok_run_basic_copy() -> Result<()> {
         orig,
         copied
     );
+
+    Ok(())
+}
+
+/// Run the pipeline for `href`.
+async fn copy_href(cfg: Arc<RtcBuild>, html_dir: &Path, href: &str) -> Result<()> {
+    let attrs = HashMap::from([
+        (ATTR_HREF.into(), href.into()),
+        ("data-target-path".into(), "assets".into()),
+    ]);
+    CopyFile::new(cfg, Arc::new(html_dir.into()), attrs, 0)
+        .await?
+        .spawn()
+        .await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn ok_run_linked_dir() -> Result<()> {
+    // Assemble.
+    let (tmpdir, cfg, _) = setup_test_config().await?;
+    let shared = tmpdir.path().join("shared");
+    tokio::fs::create_dir_all(shared.join("nested")).await?;
+    tokio::fs::write(shared.join("nested/file"), b"shared").await?;
+    link_dir(&shared, &tmpdir.path().join("link"))?;
+
+    for href in ["link", "link/"] {
+        // Action.
+        copy_href(cfg.clone(), tmpdir.path(), href).await?;
+
+        // Assert.
+        let copy = cfg.staging_dist.join("assets/shared");
+        anyhow::ensure!(
+            !copy.symlink_metadata()?.is_symlink(),
+            "expected '{}' to be a copy, not a link",
+            copy.display()
+        );
+        assert_eq!(
+            tokio::fs::read_to_string(copy.join("nested/file")).await?,
+            "shared"
+        );
+        tokio::fs::remove_dir_all(copy).await?;
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn err_run_link_to_parent_of_output() -> Result<()> {
+    // Assemble.
+    let (tmpdir, cfg, _) = setup_test_config().await?;
+    link_dir(tmpdir.path(), &tmpdir.path().join("link"))?;
+
+    // Action.
+    let err = copy_href(cfg, tmpdir.path(), "link")
+        .await
+        .expect_err("a link to a parent of the output directory must be rejected");
+
+    // Assert.
+    let err = format!("{err:#}");
+    anyhow::ensure!(err.contains("contains the output directory"), "{err}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn err_run_linked_dir_with_cycle() -> Result<()> {
+    // Assemble: `link` -> `shared`, `shared/back` -> `shared`.
+    let (tmpdir, cfg, _) = setup_test_config().await?;
+    let shared = tmpdir.path().join("shared");
+    tokio::fs::create_dir(&shared).await?;
+    link_dir(&shared, &shared.join("back"))?;
+    link_dir(&shared, &tmpdir.path().join("link"))?;
+
+    // Action.
+    let err = copy_href(cfg, tmpdir.path(), "link")
+        .await
+        .expect_err("a link cycle must be rejected");
+
+    // Assert.
+    let err = format!("{err:#}");
+    anyhow::ensure!(err.contains("contains the link itself"), "{err}");
 
     Ok(())
 }
